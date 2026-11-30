@@ -10,6 +10,29 @@ const git = (cwd: string, ...a: string[]) =>
     maxBuffer: 256 * 1024 * 1024,
   }).trim();
 
+/** Git could not be started at all, so no source can be fetched or read. */
+export class GitNotFoundError extends Error {
+  constructor() {
+    super(
+      "git was not found. Install Git (https://git-scm.com/downloads) and make sure it is on PATH " +
+        "(on Windows, run the command from Git Bash or reopen PowerShell after installing).",
+    );
+    this.name = "GitNotFoundError";
+  }
+}
+
+let gitAvailable = false;
+function assertGitAvailable() {
+  if (gitAvailable) return;
+  try {
+    execFileSync("git", ["--version"], { stdio: "ignore" });
+    gitAvailable = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new GitNotFoundError();
+    throw err;
+  }
+}
+
 /**
  * Makes sure a public Git repository is available locally: clones it (shallow) when
  * missing, updates it when present (unless fetching is disabled), and reports the commit.
@@ -24,6 +47,7 @@ export function prepareGitSource(
   options: { fetch: boolean; label: string; checkout?: boolean },
 ): { ok: boolean; commit: string | null; commitDate: Date | null } {
   const checkout = options.checkout ?? true;
+  if ((!existsSync(dir) && options.fetch) || existsSync(join(dir, ".git"))) assertGitAvailable();
   if (!existsSync(dir)) {
     if (!options.fetch) {
       console.warn(`[${options.label}] ${dir} not found and --no-fetch given; skipping this source.`);

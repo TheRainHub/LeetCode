@@ -19,7 +19,7 @@ import postgres from "postgres";
 import { directDatabaseUrl, usesTransactionPooler } from "../src/lib/db/url";
 import { BANK_SOURCES, COMPANY_DATASET_NAMES, PATTERN_TO_LESSON } from "../content/problem-bank";
 import * as s from "../src/lib/db/schema";
-import { gitCommitFiles, prepareGitSource } from "./lib/git-source";
+import { GitNotFoundError, gitCommitFiles, prepareGitSource } from "./lib/git-source";
 import {
   emptyModel,
   readCompanySource,
@@ -223,6 +223,8 @@ async function main() {
     try {
       prepared = prepareGitSource(src.repoUrl, dir, { fetch, label: "bank", checkout: !isPatterns });
     } catch (err) {
+      // Without git no source can be read; say so once instead of once per source.
+      if (err instanceof GitNotFoundError) throw err;
       console.warn(
         `[bank] could not get ${src.repoUrl}: ${(err as Error).message.split("\n")[0]}; skipping it.`,
       );
