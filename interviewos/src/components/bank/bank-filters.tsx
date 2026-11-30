@@ -110,6 +110,7 @@ export function BankFilters({ filters, options }: { filters: BankFilters; option
           <select
             id="bank-window"
             name="window"
+            title={F.windowsHelp}
             defaultValue={filters.window}
             onChange={submit}
             className={selectClass}

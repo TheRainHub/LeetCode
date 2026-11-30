@@ -5,23 +5,69 @@
  * company tracks, and which algorithm-visualizer.org pages fit each lesson.
  */
 
+/**
+ * How a source is laid out:
+ * - `company-folders`: one folder per company, one CSV per window ("2. Three Months.csv" / "three-months.csv").
+ * - `company-window-files`: one flat folder of "<company>_<window>.csv" files (6months, 1year, 2year, alltime).
+ * - `company-files`: companies/<Company>.csv, one list per company, plus data/leetcode_problems.csv for difficulty.
+ * - `patterns`: Markdown notes, one file per pattern.
+ */
+export type BankSourceFormat = "company-folders" | "company-window-files" | "company-files" | "patterns";
+
 export interface BankSourceDef {
-  key: "company-lists" | "coding-patterns";
+  key: string;
   name: string;
   repoUrl: string;
   /** Directory name under the sources folder. */
   dir: string;
+  format: BankSourceFormat;
+  /** Company names in this source are lower-case slugs rather than display names. */
+  slugNames?: boolean;
   description: string;
 }
 
+/**
+ * Datasets the problem bank is built from, read in this order (the first source to name a
+ * problem or company provides its title). Company lists from several datasets are kept side by
+ * side, so a company's problem set can show which sources report each problem and how recently.
+ */
 export const BANK_SOURCES: BankSourceDef[] = [
   {
     key: "company-lists",
     name: "LeetCode company-wise problem lists",
     repoUrl: "https://github.com/liquidslr/leetcode-company-wise-problems",
     dir: "leetcode-company-wise-problems",
+    format: "company-folders",
     description:
       "Per-company LeetCode lists for five time windows with a relative frequency (100 = most frequent in that list).",
+  },
+  {
+    key: "company-lists-recency",
+    name: "LeetCode company-wise questions by recency",
+    repoUrl: "https://github.com/snehasishroy/leetcode-companywise-interview-questions",
+    dir: "leetcode-companywise-interview-questions",
+    format: "company-folders",
+    slugNames: true,
+    description: "Per-company LeetCode lists for five time windows with LeetCode's frequency percentage.",
+  },
+  {
+    key: "company-lists-2023",
+    name: "LeetCode questions company-wise (2023)",
+    repoUrl: "https://github.com/krishnadey30/LeetCode-Questions-CompanyWise",
+    dir: "LeetCode-Questions-CompanyWise",
+    format: "company-window-files",
+    slugNames: true,
+    description:
+      "Per-company lists for 6 months, 1 year, 2 years and all time with a frequency score; last updated in 2023.",
+  },
+  {
+    key: "company-lists-2022",
+    name: "LeetCode company-wise problem lists (2022)",
+    repoUrl: "https://github.com/hxu296/leetcode-company-wise-problems-2022",
+    dir: "leetcode-company-wise-problems-2022",
+    format: "company-files",
+    description:
+      "One list per company with the number of times each problem is listed; updated as of May 2022.",
   },
   {
     key: "coding-patterns",
@@ -29,9 +75,46 @@ export const BANK_SOURCES: BankSourceDef[] = [
     repoUrl:
       "https://github.com/Chanda-Abdul/Several-Coding-Patterns-for-Solving-Data-Structures-and-Algorithms-Problems-during-Interviews",
     dir: "coding-patterns",
+    format: "patterns",
     description: "16 interview patterns, each with the LeetCode problems used to practise it.",
   },
 ];
+
+export const COMPANY_SOURCES = BANK_SOURCES.filter((src) => src.format !== "patterns");
+
+/**
+ * Company names that differ between datasets (renames, spelling), as slug → canonical slug.
+ * Only unambiguous matches are listed; anything else stays a separate company.
+ */
+export const COMPANY_ALIASES: Record<string, string> = {
+  facebook: "meta",
+  square: "block",
+  snapchat: "snap",
+  jpmorgan: "j-p-morgan",
+  "jp-morgan": "j-p-morgan",
+  "jp-morgan-chase": "j-p-morgan",
+  walmart: "walmart-labs",
+  "walmart-global-tech": "walmart-labs",
+  bytedancetoutiao: "bytedance",
+  booking: "booking-com",
+  bookingcom: "booking-com",
+  akuna: "akuna-capital",
+  apolloio: "apollo-io",
+  arista: "arista-networks",
+  airbus: "airbus-se",
+  citi: "citigroup",
+  "cruise-automation": "cruise",
+  hrt: "hudson-river-trading",
+  lowe: "lowe-s",
+  machinezone: "machine-zone",
+  medianet: "media-net",
+  otterai: "otter-ai",
+  palantir: "palantir-technologies",
+  ponyai: "pony-ai",
+  sumologic: "sumo-logic",
+  "tower-research": "tower-research-capital",
+  veeva: "veeva-systems",
+};
 
 /** LeetCode topic tag → InterviewOS lesson slug. Tags not listed have no matching lesson. */
 export const TAG_TO_LESSON: Record<string, string> = {

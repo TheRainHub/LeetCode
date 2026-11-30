@@ -1,10 +1,14 @@
 import { z } from "zod";
 import { parseCsv } from "./csv";
 
-export type BankWindow = "30d" | "3m" | "6m" | "6m_plus" | "all";
-export const BANK_WINDOWS: BankWindow[] = ["30d", "3m", "6m", "6m_plus", "all"];
+/**
+ * Time windows of the company lists. Each is relative to its dataset's snapshot date (the
+ * commit date of the source), not to today: "3m" in a 2023 snapshot means late 2022 – 2023.
+ */
+export type BankWindow = "30d" | "3m" | "6m" | "1y" | "2y" | "6m_plus" | "all";
+export const BANK_WINDOWS: BankWindow[] = ["30d", "3m", "6m", "1y", "2y", "6m_plus", "all"];
 
-/** File names used by the company-wise dataset, e.g. "2. Three Months.csv". */
+/** File names used by the company-wise datasets, e.g. "2. Three Months.csv" or "three-months.csv". */
 const WINDOW_BY_NAME: Record<string, BankWindow> = {
   "thirty days": "30d",
   "three months": "3m",
@@ -17,9 +21,23 @@ export function windowFromFilename(fileName: string): BankWindow | null {
   const base = fileName
     .replace(/\.csv$/i, "")
     .replace(/^\s*\d+\.\s*/, "")
+    .replace(/[-_]+/g, " ")
     .trim()
     .toLowerCase();
   return WINDOW_BY_NAME[base] ?? null;
+}
+
+const SUFFIX_WINDOWS: Record<string, BankWindow> = {
+  "6months": "6m",
+  "1year": "1y",
+  "2year": "2y",
+  alltime: "all",
+};
+
+/** "goldman_sachs_1year.csv" → { company: "goldman_sachs", window: "1y" } (one flat folder of lists). */
+export function parseCompanyWindowFilename(fileName: string): { company: string; window: BankWindow } | null {
+  const m = /^(.+)_(6months|1year|2year|alltime)\.csv$/i.exec(fileName);
+  return m ? { company: m[1]!, window: SUFFIX_WINDOWS[m[2]!.toLowerCase()]! } : null;
 }
 
 /** Extracts the problem slug from a LeetCode problem URL. */
@@ -51,57 +69,115 @@ export function titleFromSlug(slug: string): string {
     .join(" ");
 }
 
+export type Difficulty = "easy" | "medium" | "hard";
+
 export interface CompanyRow {
   slug: string;
   title: string;
   url: string;
-  difficulty: "easy" | "medium" | "hard";
+  /** Null when the list has no difficulty column. */
+  difficulty: Difficulty | null;
+  /** As given by the source: a percentage, a score or a count. See `normalizeFrequencies`. */
   frequency: number;
   tags: string[];
 }
 
-const rowSchema = z.object({
-  Difficulty: z
-    .string()
-    .transform((s) => s.trim().toLowerCase())
-    .pipe(z.enum(["easy", "medium", "hard"])),
-  Title: z.string().trim().min(1).max(300),
-  Frequency: z.coerce.number().min(0).max(100),
-  Link: z.string().trim().url(),
-  Topics: z.string().default(""),
-});
+/** Header names used by the different datasets for the same column (matched case-insensitively). */
+const COLUMNS = {
+  link: ["link", "url", "leetcode question link", "problem_link"],
+  title: ["title", "problem_name", "name"],
+  difficulty: ["difficulty"],
+  frequency: ["frequency", "frequency %", "num_occur"],
+  topics: ["topics"],
+} as const;
+
+function columnIndex(header: string[]) {
+  const names = header.map((h) => h.trim().toLowerCase());
+  const find = (aliases: readonly string[]) => names.findIndex((n) => aliases.includes(n));
+  return {
+    link: find(COLUMNS.link),
+    title: find(COLUMNS.title),
+    difficulty: find(COLUMNS.difficulty),
+    frequency: find(COLUMNS.frequency),
+    topics: find(COLUMNS.topics),
+  };
+}
+
+const difficultySchema = z
+  .string()
+  .transform((s) => s.trim().toLowerCase())
+  .pipe(z.enum(["easy", "medium", "hard"]));
+const frequencySchema = z
+  .string()
+  .transform((s) => {
+    const t = s.trim().replace(/%$/, "");
+    return t === "" ? Number.NaN : Number(t);
+  })
+  .pipe(z.number().min(0).max(1_000_000));
+const titleSchema = z.string().trim().min(1).max(300);
 
 /**
- * Parses one company CSV. Rows that fail validation are counted, not thrown,
- * so a single malformed line can't block an import. The "Acceptance Rate"
- * column is ignored: its values in the dataset are not percentages.
+ * Parses one company list. Columns are found by name, so the formats of all supported datasets
+ * work. Rows that fail validation are counted, not thrown, so a single malformed line can't
+ * block an import. Acceptance-rate columns are ignored.
  */
 export function parseCompanyCsv(text: string): { rows: CompanyRow[]; skipped: number } {
   const table = parseCsv(text);
-  const header = table[0]?.map((h) => h.trim());
+  const header = table[0];
   if (!header) return { rows: [], skipped: 0 };
+  const col = columnIndex(header);
+  if (col.link < 0 || col.title < 0 || col.frequency < 0) return { rows: [], skipped: table.length - 1 };
   const rows: CompanyRow[] = [];
   let skipped = 0;
   for (const cells of table.slice(1)) {
-    const record = Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ""]));
-    const parsed = rowSchema.safeParse(record);
-    const slug = parsed.success ? leetcodeSlug(parsed.data.Link) : null;
-    if (!parsed.success || !slug) {
+    if (cells.every((c) => !c.trim())) continue;
+    const slug = leetcodeSlug(cells[col.link] ?? "");
+    const title = titleSchema.safeParse(cells[col.title] ?? "");
+    const frequency = frequencySchema.safeParse(cells[col.frequency] ?? "");
+    const difficulty = col.difficulty >= 0 ? difficultySchema.safeParse(cells[col.difficulty] ?? "") : null;
+    if (!slug || !title.success || !frequency.success || (difficulty && !difficulty.success)) {
       skipped++;
       continue;
     }
     rows.push({
       slug,
-      title: parsed.data.Title,
+      title: title.data,
       url: leetcodeUrl(slug),
-      difficulty: parsed.data.Difficulty,
-      frequency: Math.round(parsed.data.Frequency * 10) / 10,
-      tags: parsed.data.Topics.split(",")
-        .map((t) => t.trim())
-        .filter(Boolean),
+      difficulty: difficulty?.success ? difficulty.data : null,
+      frequency: frequency.data,
+      tags:
+        col.topics >= 0
+          ? (cells[col.topics] ?? "")
+              .split(",")
+              .map((t) => t.trim())
+              .filter(Boolean)
+          : [],
     });
   }
   return { rows, skipped };
+}
+
+/**
+ * Rescales one list's frequencies so its most frequent problem is 100. The datasets use
+ * different scales (percentages, scores, counts); within one list the order is what matters.
+ */
+export function normalizeFrequencies<T extends { frequency: number }>(rows: T[]): T[] {
+  const max = rows.reduce((m, r) => Math.max(m, r.frequency), 0);
+  return rows.map((r) => ({ ...r, frequency: max > 0 ? Math.round((r.frequency / max) * 1000) / 10 : 0 }));
+}
+
+/** A problem catalogue (title, link, difficulty) used to fill in difficulties a list lacks. */
+export function parseProblemCatalog(text: string): Map<string, Difficulty> {
+  const table = parseCsv(text);
+  const col = columnIndex(table[0] ?? []);
+  const out = new Map<string, Difficulty>();
+  if (col.link < 0 || col.difficulty < 0) return out;
+  for (const cells of table.slice(1)) {
+    const slug = leetcodeSlug(cells[col.link] ?? "");
+    const difficulty = difficultySchema.safeParse(cells[col.difficulty] ?? "");
+    if (slug && difficulty.success) out.set(slug, difficulty.data);
+  }
+  return out;
 }
 
 /** "✅  Pattern 01 : Sliding Window.md" (or "Pattern 01 - Sliding Window.md") → { position: 1, name: "Sliding Window" } */

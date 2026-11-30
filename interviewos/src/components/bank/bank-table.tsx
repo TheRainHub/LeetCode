@@ -32,20 +32,30 @@ function FrequencyBar({ value }: { value: number }) {
   );
 }
 
+/** One dataset reporting a problem: shown as a chip with the dataset's date and window. */
+export interface EvidenceChip {
+  label: string;
+  title: string;
+  /** From a recent list of a current dataset. */
+  recent: boolean;
+}
+
 /**
- * Bank listing. `metric` picks the numeric column: per-company frequency, the
- * number of companies asking it, or nothing (compact cards).
+ * Bank listing. `metric` picks the extra column: per-company frequency, the number of companies
+ * asking it, which datasets report it (`evidence`, keyed by problem id), or nothing (compact cards).
  */
 export function BankTable({
   rows,
   m,
   metric,
   compact = false,
+  evidence,
 }: {
   rows: BankRow[];
   m: Messages;
-  metric: "frequency" | "companies" | "none";
+  metric: "frequency" | "companies" | "evidence" | "none";
   compact?: boolean;
+  evidence?: Record<number, EvidenceChip[]>;
 }) {
   const B = m.bank;
   return (
@@ -57,9 +67,19 @@ export function BankTable({
           {metric !== "none" ? (
             <th
               className="hidden px-3 py-2 font-medium sm:table-cell"
-              title={metric === "frequency" ? B.frequencyHelp : B.companiesHelp}
+              title={
+                metric === "frequency"
+                  ? B.frequencyHelp
+                  : metric === "companies"
+                    ? B.companiesHelp
+                    : undefined
+              }
             >
-              {metric === "frequency" ? B.columns.frequency : B.columns.companies}
+              {metric === "frequency"
+                ? B.columns.frequency
+                : metric === "companies"
+                  ? B.columns.companies
+                  : B.plan.evidence}
             </th>
           ) : null}
           <th className="w-36 px-3 py-2 font-medium">{B.columns.status}</th>
@@ -118,7 +138,15 @@ export function BankTable({
             </td>
             {metric !== "none" ? (
               <td className="hidden px-3 py-2 sm:table-cell">
-                {metric === "frequency" && r.frequency !== null ? (
+                {metric === "evidence" ? (
+                  <div className="flex flex-wrap gap-1" data-testid="bank-evidence">
+                    {(evidence?.[r.id] ?? []).map((chip) => (
+                      <Badge key={chip.title} tone={chip.recent ? "primary" : "outline"} title={chip.title}>
+                        {chip.label}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : metric === "frequency" && r.frequency !== null ? (
                   <FrequencyBar value={r.frequency} />
                 ) : (
                   <span className="text-muted-foreground text-xs tabular-nums">{r.companyCount}</span>

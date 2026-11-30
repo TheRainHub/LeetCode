@@ -949,7 +949,7 @@ export const timeEntries = pgTable(
 /* Problem bank (imported from external open datasets)                */
 /* ------------------------------------------------------------------ */
 
-export const bankWindowEnum = pgEnum("bank_window", ["30d", "3m", "6m", "6m_plus", "all"]);
+export const bankWindowEnum = pgEnum("bank_window", ["30d", "3m", "6m", "1y", "2y", "6m_plus", "all"]);
 export const bankStatusEnum = pgEnum("bank_status", ["planned", "attempted", "solved", "solved_with_help"]);
 
 /** LeetCode problems known from imported lists. Metadata and links only — no statements are stored. */
@@ -994,12 +994,14 @@ export const bankProblemCompanies = pgTable(
     bankCompanyId: integer("bank_company_id")
       .notNull()
       .references(() => bankCompanies.id, { onDelete: "cascade" }),
+    /** Dataset the entry comes from (`BANK_SOURCES` key in content/problem-bank.ts). */
+    source: text("source").default("company-lists").notNull(),
     window: bankWindowEnum("window").notNull(),
-    /** Relative frequency within this company's list for this window (100 = most frequent). */
+    /** Relative frequency within this source's list for this company and window (100 = most frequent). */
     frequency: real("frequency").notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.problemId, t.bankCompanyId, t.window] }),
+    primaryKey({ columns: [t.problemId, t.bankCompanyId, t.source, t.window] }),
     index("bank_problem_companies_company_idx").on(t.bankCompanyId, t.window, t.frequency),
     index("bank_problem_companies_window_idx").on(t.window, t.problemId),
   ],

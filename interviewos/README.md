@@ -131,8 +131,8 @@ notes, edited projects or company settings**. Re-run it after pulling new conten
 npm run bank:import
 ```
 
-Downloads two public datasets into `.data-sources/` and imports LeetCode problem metadata, per-company
-frequencies and coding patterns. See [Problem bank](#problem-bank-optional). The app works without it.
+Downloads five public datasets into `.data-sources/` and imports LeetCode problem metadata, per-company
+frequencies from four company-wise datasets and coding patterns. See [Problem bank](#problem-bank-optional). The app works without it.
 
 ### 6. Start the app
 
@@ -243,13 +243,18 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Problem bank (optional)
 
-**Practice → Problem bank** lists LeetCode problems from two public GitHub repositories, with filters
+**Practice → Problem bank** lists LeetCode problems from public GitHub repositories, with filters
 for company, period, difficulty, pattern, LeetCode topic tag, InterviewOS lesson and your own status,
 plus title search and sorting. **Practice → Patterns** groups problems into 16 interview patterns.
+**Problem bank → Companies** lists every company by the number of reported problems, and each company
+has a **problem set** that combines all datasets (see below).
 
 | Source                                                                                                                                                                  | What is imported                                                                                                                                                      |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [liquidslr/leetcode-company-wise-problems](https://github.com/liquidslr/leetcode-company-wise-problems)                                                                 | For each company and period (last 30 days, 3 months, 6 months, more than 6 months, all time): problem title, link, difficulty, LeetCode tags and a relative frequency |
+| [snehasishroy/leetcode-companywise-interview-questions](https://github.com/snehasishroy/leetcode-companywise-interview-questions)                                       | The same five periods per company with LeetCode's frequency percentage, title, link and difficulty (no tags)                                                          |
+| [krishnadey30/LeetCode-Questions-CompanyWise](https://github.com/krishnadey30/LeetCode-Questions-CompanyWise)                                                           | Per company for 6 months, 1 year, 2 years and all time, with a frequency score; last updated in April 2023                                                            |
+| [hxu296/leetcode-company-wise-problems-2022](https://github.com/hxu296/leetcode-company-wise-problems-2022)                                                             | One list per company with how many times each problem is listed (May 2022); difficulty from the repository's problem catalogue                                        |
 | [Chanda-Abdul/Several-Coding-Patterns-…](https://github.com/Chanda-Abdul/Several-Coding-Patterns-for-Solving-Data-Structures-and-Algorithms-Problems-during-Interviews) | Which LeetCode problems belong to each of the 16 patterns; each pattern links back to its notes                                                                       |
 | [algorithm-visualizer/algorithms](https://github.com/algorithm-visualizer/algorithms)                                                                                   | Nothing is imported: 39 curated links to [algorithm-visualizer.org](https://algorithm-visualizer.org/) animations, shown on lessons and patterns                      |
 
@@ -260,7 +265,15 @@ How to read it:
   companies. Without a company filter the list is ordered by how many companies include a problem.
 - The dataset's "Acceptance Rate" column is **ignored**: its values (about 0.002–0.009) are not
   acceptance percentages, and their meaning is not documented.
-- 47 of the 470 company folders contain only empty lists, so 423 companies have data.
+- Periods are counted back from each dataset's own update date (its last commit), not from today:
+  "last 6 months" in the 2023 dataset means late 2022 to April 2023.
+- Each dataset uses its own scale (percentages, scores, counts), so every list is rescaled to 100 =
+  its most frequent problem. Several datasets name the same company differently; unambiguous renames
+  (facebook → Meta, square → Block, jpmorgan → J.P. Morgan, …) are merged through `COMPANY_ALIASES` in
+  `content/problem-bank.ts`, anything else stays a separate company.
+- As imported on 2026-11-30: 3,503 problems and 690 companies (Google 2,461 problems, Amazon 2,189,
+  Microsoft 1,551, Meta 1,547, Apple 554). 47 of the 470 folders in the first dataset contain only empty
+  lists; 10 rows of the 2022 dataset are malformed (a company name in the count column) and skipped.
 - Problems that appear only in the pattern notes have **unknown** difficulty and no tags rather than
   guessed values.
 - Statuses (planned, attempted, solved, solved with help) are **self-reported** — you solve these on
@@ -271,21 +284,42 @@ How to read it:
   Microsoft, Apple and Barclays are mapped; CDN77, Second Foundation, Ataccama, Apify and Momence have no list in
   the dataset, and their pages say so. LeetCode tags and patterns map to lessons in the same file.
 
+### Company problem sets
+
+**Problem bank → Companies → (a company)**, also linked from the company filter and from company
+preparation pages, shows every problem any dataset reports for that company, grouped by how likely it
+is to come up:
+
+1. **Asked recently** — listed for the last 30 days, 3 months or 6 months in a dataset updated within a
+   year of the newest dataset (relative to the newest rather than to today, so the grouping does not
+   silently change; the page shows each dataset's date).
+2. **Asked repeatedly** — not recent, but reported by at least two datasets.
+3. **Reported once** — one dataset only.
+
+Within a group, problems are ordered by recency, then by how many datasets report them, then by
+frequency. Each row shows which datasets report it as chips like "Oct 2026 · 3m" (hover for the
+dataset, period and frequency), plus your status; the page counts what you have solved per group and can
+hide solved problems or filter by difficulty. For Apple this is 554 problems: 99 asked recently, 248
+asked repeatedly and 207 reported once. The datasets are built from LeetCode's company tags — they show
+what candidates reported, not what an interviewer will ask.
+
 Importing:
 
 ```bash
 npm run bank:import
 ```
 
-- The first run clones the repositories (about 20 MB) into `.data-sources/`, which git ignores. Later
-  runs pull updates. `--no-fetch` uses the existing copies; `--sources <dir>` reads clones from
+- The first run clones the repositories (about 46 MB) into `.data-sources/`, which git ignores. Later
+  runs pull updates. A repository that cannot be downloaded is skipped with a warning; its previously
+  imported entries are kept. `--no-fetch` uses the existing copies; `--sources <dir>` reads clones from
   elsewhere.
 - Re-running is safe and takes a few seconds: problems are upserted by slug, company frequencies and
   pattern links are replaced by the new snapshot, and **your statuses are never modified**. The bank
   page shows which commit of each source was imported.
 - Only metadata is stored — never problem statements. The datasets are not committed to this
-  repository: neither source repository declares a license, and the pattern notes are based on a paid
-  course, so InterviewOS uses only the problem lists and links back to the notes instead of copying them.
+  repository: of the company datasets only the 2022 one declares a license (MIT), and the pattern notes
+  are based on a paid course, so InterviewOS uses only the problem lists and links back to the sources
+  instead of copying them.
 
 `npm run bank:verify-visualizations` checks every visualizer link against the algorithms repository
 (all 39 exist). Whether algorithm-visualizer.org itself is online could not be checked from the build

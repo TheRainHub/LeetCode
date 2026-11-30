@@ -1,8 +1,9 @@
 import "server-only";
 import { asc, eq, sql, type SQL } from "drizzle-orm";
-import { TAG_TO_LESSON } from "@content/problem-bank";
+import { COMPANY_SOURCES, TAG_TO_LESSON } from "@content/problem-bank";
 import { db } from "@/lib/db";
 import { bankCompanies, bankProgress, bankSources, topics } from "@/lib/db/schema";
+import type { PlanEntry } from "@/lib/problem-bank/company-plan";
 import type { BankFilters, BankStatus } from "@/lib/problem-bank/filters";
 import type { BankWindow } from "@/lib/problem-bank/parse";
 import { getCurrentUserId } from "./user";
@@ -48,7 +49,7 @@ export async function getBankOverview() {
 
 export async function listBankCompanyOptions() {
   const rows = (await db.execute(sql`
-    select c.slug, c.name, t.slug as track_slug, count(pc.problem_id)::int as problems
+    select c.slug, c.name, t.slug as track_slug, count(distinct pc.problem_id)::int as problems
     from bank_companies c
     left join companies t on t.id = c.company_id
     left join bank_problem_companies pc on pc.bank_company_id = c.id and pc.window = 'all'
@@ -108,7 +109,7 @@ export async function listBankPatterns() {
 }
 
 function companyCount(window: BankWindow) {
-  return sql`(select count(*)::int from bank_problem_companies x where x.problem_id = b.id and x.window = ${window})`;
+  return sql`(select count(distinct x.bank_company_id)::int from bank_problem_companies x where x.problem_id = b.id and x.window = ${window})`;
 }
 
 const PATTERNS_JSON = sql`coalesce((select json_agg(json_build_object('slug', p.slug, 'name', p.name) order by p.position)
@@ -197,7 +198,12 @@ export async function searchBank(
       ${PATTERNS_JSON} as patterns,
       count(*) over ()::int as total
     from bank_problems b
-    ${company ? sql`join bank_problem_companies fq on fq.problem_id = b.id and fq.bank_company_id = ${company.id} and fq.window = ${f.window}` : sql``}
+    ${
+      company
+        ? sql`join (select problem_id, max(frequency) as frequency from bank_problem_companies
+      where bank_company_id = ${company.id} and "window" = ${f.window} group by problem_id) fq on fq.problem_id = b.id`
+        : sql``
+    }
     left join bank_progress pr on pr.problem_id = b.id and pr.user_id = ${userId}
     left join coding_problems cp on cp.id = b.internal_problem_id
     ${where.length ? sql`where ${sql.join(where, sql` and `)}` : sql``}
@@ -261,7 +267,7 @@ export async function getCompanyBankSummary(companyId: number, limit = 10) {
   if (!primary) return null;
   const userId = getCurrentUserId();
   const counts = (await db.execute(sql`
-    select "window", count(*)::int as n from bank_problem_companies where bank_company_id = ${primary.id} group by "window"`)) as unknown as {
+    select "window", count(distinct problem_id)::int as n from bank_problem_companies where bank_company_id = ${primary.id} group by "window"`)) as unknown as {
     window: BankWindow;
     n: number;
   }[];
@@ -272,16 +278,16 @@ export async function getCompanyBankSummary(companyId: number, limit = 10) {
     const rows = (await db.execute(sql`
       select b.id, b.slug, b.title, b.url, b.difficulty, b.tags, cp.slug as internal_slug, pr.status,
         fq.frequency, 0 as company_count, '[]'::json as patterns, count(*) over ()::int as total
-      from bank_problem_companies fq
+      from (select problem_id, max(frequency) as frequency from bank_problem_companies
+        where bank_company_id = ${primary.id} and "window" = ${window} group by problem_id) fq
       join bank_problems b on b.id = fq.problem_id
       left join bank_progress pr on pr.problem_id = b.id and pr.user_id = ${userId}
       left join coding_problems cp on cp.id = b.internal_problem_id
-      where fq.bank_company_id = ${primary.id} and fq.window = ${window}
       order by fq.frequency desc, b.title
       limit ${limit}`)) as unknown as RawRow[];
     if (rows.length === 0) continue;
     const [solved] = (await db.execute(sql`
-      select count(*)::int as n from bank_problem_companies fq
+      select count(distinct fq.problem_id)::int as n from bank_problem_companies fq
       join bank_progress pr on pr.problem_id = fq.problem_id and pr.user_id = ${userId}
       where fq.bank_company_id = ${primary.id} and fq.window = ${window} and pr.status in ('solved', 'solved_with_help')`)) as unknown as {
       n: number;
@@ -293,6 +299,7 @@ export async function getCompanyBankSummary(companyId: number, limit = 10) {
       rows: rows.map(toRow),
       total: rows[0]!.total,
       solved: solved?.n ?? 0,
+      setTotal: await companyProblemCount(primary.id),
     };
   }
   return {
@@ -302,6 +309,109 @@ export async function getCompanyBankSummary(companyId: number, limit = 10) {
     rows: [],
     total: 0,
     solved: 0,
+    setTotal: 0,
+  };
+}
+
+async function companyProblemCount(bankCompanyId: number): Promise<number> {
+  const [r] = (await db.execute(
+    sql`select count(distinct problem_id)::int as n from bank_problem_companies where bank_company_id = ${bankCompanyId}`,
+  )) as unknown as { n: number }[];
+  return r?.n ?? 0;
+}
+
+export interface CompanyDirectoryRow {
+  slug: string;
+  name: string;
+  tracked: boolean;
+  problems: number;
+  sources: number;
+  solved: number;
+}
+
+/** Companies in the imported lists, most reported problems first (across all sources). */
+export async function listCompanyDirectory(q: string, limit: number | null) {
+  const userId = getCurrentUserId();
+  const like = q ? `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%` : null;
+  const rows = (await db.execute(sql`
+    select c.slug, c.name, t.slug as track_slug,
+      count(distinct pc.problem_id)::int as problems,
+      count(distinct pc.source)::int as sources,
+      count(distinct pc.problem_id) filter (where pr.status in ('solved', 'solved_with_help'))::int as solved,
+      count(*) over ()::int as total
+    from bank_companies c
+    join bank_problem_companies pc on pc.bank_company_id = c.id
+    left join companies t on t.id = c.company_id
+    left join bank_progress pr on pr.problem_id = pc.problem_id and pr.user_id = ${userId}
+    ${like ? sql`where c.name ilike ${like}` : sql``}
+    group by c.id, t.slug
+    order by (t.slug is not null) desc, problems desc, lower(c.name)
+    ${limit ? sql`limit ${limit}` : sql``}`)) as unknown as {
+    slug: string;
+    name: string;
+    track_slug: string | null;
+    problems: number;
+    sources: number;
+    solved: number;
+    total: number;
+  }[];
+  return {
+    total: rows[0]?.total ?? 0,
+    rows: rows.map((r): CompanyDirectoryRow => ({
+      slug: r.slug,
+      name: r.name,
+      tracked: r.track_slug !== null,
+      problems: r.problems,
+      sources: r.sources,
+      solved: r.solved,
+    })),
+  };
+}
+
+export type CompanyPlanProblem = BankRow & { entries: PlanEntry[] };
+
+/**
+ * Everything the datasets report for one company: each problem with its entries per source and
+ * window, the user's status, and the datasets' dates. Grouping happens in lib/problem-bank/company-plan.
+ */
+export async function getCompanyPlan(slug: string) {
+  const [company] = (await db.execute(sql`
+    select c.id, c.slug, c.name, t.slug as track_slug from bank_companies c
+    left join companies t on t.id = c.company_id where c.slug = ${slug}`)) as unknown as {
+    id: number;
+    slug: string;
+    name: string;
+    track_slug: string | null;
+  }[];
+  if (!company) return null;
+  const userId = getCurrentUserId();
+  const rows = (await db.execute(sql`
+    select b.id, b.slug, b.title, b.url, b.difficulty, b.tags, cp.slug as internal_slug, pr.status,
+      null::real as frequency, 0 as company_count, ${PATTERNS_JSON} as patterns, 0 as total,
+      json_agg(json_build_object('source', fq.source, 'window', fq.window, 'frequency', fq.frequency)) as entries
+    from bank_problem_companies fq
+    join bank_problems b on b.id = fq.problem_id
+    left join bank_progress pr on pr.problem_id = b.id and pr.user_id = ${userId}
+    left join coding_problems cp on cp.id = b.internal_problem_id
+    where fq.bank_company_id = ${company.id}
+    group by b.id, cp.slug, pr.status`)) as unknown as (RawRow & { entries: PlanEntry[] })[];
+  const known = await db.select().from(bankSources);
+  const problems: CompanyPlanProblem[] = rows.map((r) => ({ ...toRow(r), entries: r.entries }));
+  const perSource = new Map<string, number>();
+  for (const p of problems)
+    for (const key of new Set(p.entries.map((e) => e.source)))
+      perSource.set(key, (perSource.get(key) ?? 0) + 1);
+  const sources = COMPANY_SOURCES.filter((src) => perSource.has(src.key)).map((src) => ({
+    key: src.key,
+    name: src.name,
+    repoUrl: src.repoUrl,
+    snapshot: known.find((k) => k.key === src.key)?.commitDate ?? null,
+    problems: perSource.get(src.key) ?? 0,
+  }));
+  return {
+    company: { slug: company.slug, name: company.name, trackSlug: company.track_slug },
+    sources,
+    problems,
   };
 }
 

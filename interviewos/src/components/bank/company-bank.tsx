@@ -49,6 +49,17 @@ export function CompanyBankCard({
         ) : (
           <p className="text-muted-foreground px-4 pb-4 text-xs">{C.notInDataset}</p>
         )}
+        {summary && summary.setTotal ? (
+          <div className="border-border border-t px-4 py-2 text-xs">
+            <Link
+              href={`/practice/bank/companies/${summary.companySlug}`}
+              className="text-primary font-medium hover:underline"
+              data-testid="company-bank-set"
+            >
+              {C.fullSet(summary.setTotal)} →
+            </Link>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );

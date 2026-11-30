@@ -1,4 +1,4 @@
-import { Database, Layers } from "lucide-react";
+import { Building2, Database, Layers } from "lucide-react";
 import Link from "next/link";
 import { BANK_SOURCES, PATTERN_TO_LESSON, TAG_TO_LESSON } from "@content/problem-bank";
 import { BankFilters } from "@/components/bank/bank-filters";
@@ -43,12 +43,20 @@ export default async function ProblemBankPage({
         title={B.title}
         description={B.description}
         actions={
-          <Button asChild size="sm" variant="ghost">
-            <Link href="/practice/patterns">
-              <Layers />
-              {B.tabs.patterns}
-            </Link>
-          </Button>
+          <div className="flex gap-1">
+            <Button asChild size="sm" variant="ghost">
+              <Link href="/practice/bank/companies" data-testid="bank-companies-link">
+                <Building2 />
+                {B.companiesLink}
+              </Link>
+            </Button>
+            <Button asChild size="sm" variant="ghost">
+              <Link href="/practice/patterns">
+                <Layers />
+                {B.tabs.patterns}
+              </Link>
+            </Button>
+          </div>
         }
       />
       <PracticeTabs current="bank" reviewDue={dueCards.length + dueProblems.length} />
@@ -151,6 +159,15 @@ export default async function ProblemBankPage({
               {B.results(from, to, result.total)}
               {result.companyName ? ` · ${result.companyName} · ${B.filters.windows[filters.window]}` : null}
             </span>
+            {result.companyName && filters.company ? (
+              <Link
+                href={`/practice/bank/companies/${filters.company}`}
+                className="text-primary font-medium hover:underline"
+                data-testid="bank-plan-link"
+              >
+                {B.plan.open(result.companyName)} →
+              </Link>
+            ) : null}
           </div>
           <Card className="overflow-x-auto">
             <BankTable rows={result.rows} m={m} metric={result.companyName ? "frequency" : "companies"} />
